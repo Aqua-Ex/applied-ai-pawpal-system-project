@@ -10,6 +10,18 @@ from pawpal_system import (
     Scheduler,
     Schedule,
 )
+from ai.rag import RAGSystem
+from ai.agent import CareAgent
+from ai.guardrails import Guardrails
+
+
+@st.cache_resource
+def get_ai_system():
+    rag = RAGSystem()
+    rag.build_index()
+    guardrails = Guardrails()
+    agent = CareAgent(rag, guardrails)
+    return rag, agent, guardrails
 
 st.set_page_config(page_title="PawPal+", page_icon="🐾", layout="centered")
 
@@ -279,16 +291,46 @@ scheduler.score_task()        # Scores tasks for priority
 st.divider()
 
 st.subheader("Owner Availability")
-st.caption("Define when you're available to care for your pet")
+st.caption("Add one or more time windows when you're available to care for your pet")
 
-# Add time window inputs
-col1, col2 = st.columns(2)
+if "availability_windows" not in st.session_state:
+    st.session_state.availability_windows = []
+
+col1, col2, col3 = st.columns([2, 2, 1])
 with col1:
     start_hour = st.number_input("Start hour (0-23)", min_value=0, max_value=23, value=7)
     start_minute = st.number_input("Start minute", min_value=0, max_value=59, value=0, key="start_min")
 with col2:
-    end_hour = st.number_input("End hour (0-23)", min_value=0, max_value=23, value=20)
+    end_hour = st.number_input("End hour (0-23)", min_value=0, max_value=23, value=9)
     end_minute = st.number_input("End minute", min_value=0, max_value=59, value=0, key="end_min")
+with col3:
+    st.write("")
+    st.write("")
+    st.write("")
+    if st.button("Add Window"):
+        if end_hour * 60 + end_minute <= start_hour * 60 + start_minute:
+            st.error("End time must be after start time.")
+        else:
+            new_window = (start_hour, start_minute, end_hour, end_minute)
+            label = f"{start_hour:02d}:{start_minute:02d} – {end_hour:02d}:{end_minute:02d}"
+            if new_window not in st.session_state.availability_windows:
+                st.session_state.availability_windows.append(new_window)
+                st.success(f"Added {label}")
+            else:
+                st.warning("That window is already added.")
+
+if st.session_state.availability_windows:
+    st.markdown("**Current availability windows:**")
+    for i, (sh, sm, eh, em) in enumerate(st.session_state.availability_windows):
+        col_a, col_b = st.columns([4, 1])
+        with col_a:
+            st.markdown(f"- {sh:02d}:{sm:02d} – {eh:02d}:{em:02d}")
+        with col_b:
+            if st.button("Remove", key=f"rm_win_{i}"):
+                st.session_state.availability_windows.pop(i)
+                st.rerun()
+else:
+    st.info("No availability windows added yet. Add at least one before generating a schedule.")
 
 st.divider()
 
@@ -302,14 +344,13 @@ if st.button("Generate schedule"):
         st.warning("⚠️ Please add a pet first!")
     elif not st.session_state.pet.tasks:
         st.warning("⚠️ Please add at least one task to your pet before generating a schedule.")
+    elif not st.session_state.availability_windows:
+        st.warning("⚠️ Please add at least one availability window before generating a schedule.")
     else:
         try:
-            # Update owner's availability with current input values
             st.session_state.owner.availability = [
-                TimeWindow(
-                    start=time(start_hour, start_minute),
-                    end=time(end_hour, end_minute)
-                )
+                TimeWindow(start=time(sh, sm), end=time(eh, em))
+                for sh, sm, eh, em in st.session_state.availability_windows
             ]
 
             # Generate schedule using session state objects
@@ -433,3 +474,134 @@ if st.button("Generate schedule"):
         except Exception as e:
             st.error(f"Error generating schedule: {str(e)}")
             st.exception(e)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# AI FEATURES SECTION
+# ─────────────────────────────────────────────────────────────────────────────
+
+st.divider()
+st.subheader("🤖 AI Care Assistant")
+st.caption(
+    "Powered by Claude claude-sonnet-4-6 · RAG-grounded · Agentic workflow · Logged & evaluated"
+)
+
+if not st.session_state.get("pet"):
+    st.info("Add a pet above to unlock the AI features.")
+else:
+    rag, agent, guardrails = get_ai_system()
+
+    ai_tab1, ai_tab2, ai_tab3 = st.tabs(["💬 Chat", "🧠 Care Agent", "📋 AI History"])
+
+    # ── TAB 1: Chat ──────────────────────────────────────────────────────────
+    with ai_tab1:
+        st.markdown(
+            f"Ask anything about **{st.session_state.pet.name}'s** care. "
+            "Answers are grounded in a pet care knowledge base."
+        )
+
+        if "chat_messages" not in st.session_state:
+            st.session_state.chat_messages = []
+
+        for msg in st.session_state.chat_messages:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+
+        user_input = st.chat_input(f"Ask about {st.session_state.pet.name}...")
+
+        if user_input:
+            st.session_state.chat_messages.append({"role": "user", "content": user_input})
+            with st.chat_message("user"):
+                st.markdown(user_input)
+
+            with st.chat_message("assistant"):
+                with st.spinner("Thinking..."):
+                    try:
+                        reply = agent.chat(st.session_state.pet, user_input)
+                        st.markdown(reply)
+                        st.session_state.chat_messages.append(
+                            {"role": "assistant", "content": reply}
+                        )
+                    except Exception as e:
+                        st.error(f"AI error: {e}")
+
+        if st.session_state.chat_messages:
+            if st.button("Clear chat", key="clear_chat"):
+                st.session_state.chat_messages = []
+                st.rerun()
+
+    # ── TAB 2: Care Agent ────────────────────────────────────────────────────
+    with ai_tab2:
+        st.markdown(
+            f"The Care Agent inspects **{st.session_state.pet.name}'s** tasks, identifies "
+            "what is overdue, and builds a prioritized action plan — then self-verifies it "
+            "against the knowledge base."
+        )
+
+        if st.button("Run Care Agent", type="primary"):
+            with st.spinner("Analyzing tasks and building care plan..."):
+                try:
+                    result = agent.run_care_plan(
+                        st.session_state.pet,
+                        st.session_state.get("owner"),
+                    )
+
+                    if result["reasoning_steps"]:
+                        with st.expander("Reasoning steps", expanded=False):
+                            for step in result["reasoning_steps"]:
+                                st.markdown(step)
+
+                    st.markdown("### Recommended Care Plan")
+                    st.markdown(result["plan"])
+
+                    if result["verified"]:
+                        st.success("Plan verified against pet care best practices.")
+                    else:
+                        st.warning("Plan flagged for review — see verification note below.")
+
+                    with st.expander("Verification note"):
+                        st.markdown(result["verification_note"])
+
+                except Exception as e:
+                    st.error(f"Agent error: {e}")
+                    st.exception(e)
+
+    # ── TAB 3: AI History & Eval ─────────────────────────────────────────────
+    with ai_tab3:
+        col_log, col_eval = st.columns([2, 1])
+
+        with col_log:
+            st.markdown("#### Recent AI Calls")
+            logs = guardrails.get_recent_logs(20)
+            if logs:
+                rows = []
+                for entry in logs:
+                    rows.append({
+                        "Time": entry.get("timestamp", "")[:19].replace("T", " "),
+                        "Type": entry.get("call_type", ""),
+                        "Tokens": entry.get("tokens_used", 0),
+                        "Disclaimer": "Yes" if entry.get("disclaimer_injected") else "No",
+                        "RAG Chunks": entry.get("rag_chunks_used", 0),
+                        "Prompt": entry.get("prompt_snippet", "")[:60],
+                    })
+                st.dataframe(rows, use_container_width=True)
+            else:
+                st.info("No AI calls logged yet. Start chatting or run the Care Agent.")
+
+        with col_eval:
+            st.markdown("#### Reliability Eval")
+            st.caption("Runs 4 canned prompts and checks keyword presence.")
+            if st.button("Run Eval"):
+                with st.spinner("Running 4 test prompts..."):
+                    try:
+                        eval_result = guardrails.run_eval(agent, st.session_state.pet)
+                        score = eval_result["passed"]
+                        total = score + eval_result["failed"]
+                        st.metric("Score", f"{score}/{total}")
+                        for r in eval_result["results"]:
+                            icon = "✅" if r["passed"] else "❌"
+                            label = r["prompt"][:45]
+                            st.markdown(f"{icon} {label}")
+                            if not r["passed"]:
+                                st.caption(f"Missing: {', '.join(r['missing_keywords'])}")
+                    except Exception as e:
+                        st.error(f"Eval error: {e}")

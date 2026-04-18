@@ -1,6 +1,54 @@
-# PawPal+ (Module 2 Project)
+# PawPal+ — Final AI Project
 
-You are building **PawPal+**, a Streamlit app that helps a pet owner plan care tasks for their pet.
+A smart pet care management system that combines algorithmic scheduling with an AI layer (RAG, agentic workflow, and reliability testing) powered by **Google Gemini**.
+
+## Quick Setup
+
+```bash
+# 1. Install dependencies
+pip install -r requirements.txt
+
+# 2. Copy and fill in your API key
+cp .env.example .env
+# Edit .env and paste your Gemini API key
+
+# 3. Run the Streamlit app
+streamlit run app.py
+
+# 4. (Optional) Run the CLI demo
+python main.py
+
+# 5. (Optional) Run tests
+pytest tests/
+```
+
+## AI Features
+
+| Feature | What It Does |
+|---------|-------------|
+| **RAG (Chat tab)** | Retrieves relevant pet care knowledge before every Gemini call — answers are grounded in `knowledge_base/`, not hallucinated |
+| **Agentic Workflow (Care Agent tab)** | Gemini calls tools (`get_pet_info`, `get_overdue_tasks`, `mark_task_done`) in a loop, then self-verifies the plan |
+| **Reliability System (History tab)** | Logs every AI call to `data/ai_log.jsonl`; auto-injects vet disclaimer on medical topics; 4-prompt eval suite |
+
+## Project Structure
+
+```
+├── pawpal_system.py       Core OOP: Pet, Task, Owner, Scheduler
+├── app.py                 Streamlit UI (Schedule + Chat + Agent + History)
+├── main.py                CLI demo and tests
+├── ai/
+│   ├── agent.py           Gemini-powered chat + agentic care planner
+│   ├── rag.py             TF-IDF retrieval over knowledge_base/
+│   └── guardrails.py      Logging, disclaimer injection, eval
+├── knowledge_base/        Pet care text files (feeding, vaccines, meds, breeds)
+├── data/                  Auto-created: pets.json, ai_log.jsonl
+├── tests/                 20 unit tests for core OOP classes
+└── .env.example           Copy to .env and add GEMINI_API_KEY
+```
+
+---
+
+## Original Module 2 Features
 
 ## ✨ New Features & Algorithm Improvements
 

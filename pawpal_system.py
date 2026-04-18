@@ -359,11 +359,35 @@ class Schedule:
 class Scheduler:
     """Core scheduling engine: produces a schedule and explains decisions."""
 
+    # Time ranges for name-based placement heuristic
+    TIME_OF_DAY_RANGES = {
+        "morning":   (time(5, 0),  time(12, 0)),
+        "afternoon": (time(12, 0), time(17, 0)),
+        "evening":   (time(17, 0), time(22, 0)),
+    }
+
     def __init__(self):
         """Initialize scheduler with state tracking."""
         self.last_schedule: Optional[Schedule] = None
         self.decision_log: List[str] = []
         self.warnings: List[str] = []  # Track scheduling conflicts and warnings
+
+    @staticmethod
+    def _detect_time_of_day(title: str) -> Optional[str]:
+        """Return 'morning', 'afternoon', 'evening', or None based on task title prefix."""
+        prefix = title.strip().split()[0].lower() if title.strip() else ""
+        if prefix in Scheduler.TIME_OF_DAY_RANGES:
+            return prefix
+        return None
+
+    @staticmethod
+    def _windows_for_time_of_day(tod: str, windows: List[TimeWindow]) -> List[TimeWindow]:
+        """Return windows that overlap with the given time-of-day range."""
+        start_bound, end_bound = Scheduler.TIME_OF_DAY_RANGES[tod]
+        return [
+            w for w in windows
+            if w.start < end_bound and w.end > start_bound
+        ]
 
     def generate_schedule(
         self,
@@ -458,7 +482,19 @@ class Scheduler:
             if self._schedule_in_window(task, window, schedule, date):
                 return True
 
-        # Try any available window
+        # Time-of-day heuristic: if the task title starts with Morning/Afternoon/Evening,
+        # try windows in that time range before falling back to all windows.
+        tod = self._detect_time_of_day(task.title)
+        if tod:
+            tod_windows = self._windows_for_time_of_day(tod, available_windows)
+            if tod_windows:
+                self._log(f"  -> '{task.title}' prefers {tod} windows ({len(tod_windows)} available)")
+                for window in tod_windows:
+                    if self._schedule_in_window(task, window, schedule, date, time_of_day=tod):
+                        return True
+                self._log(f"  -> No {tod} slot free; falling back to any window for '{task.title}'")
+
+        # Fall back to any available window
         for window in available_windows:
             if self._schedule_in_window(task, window, schedule, date):
                 return True
@@ -470,7 +506,8 @@ class Scheduler:
         task: Task,
         window: TimeWindow,
         schedule: Schedule,
-        date: datetime
+        date: datetime,
+        time_of_day: Optional[str] = None
     ) -> bool:
         """Try to schedule a task in a specific window."""
         if not window.fits_task(task.duration_minutes):
@@ -489,6 +526,8 @@ class Scheduler:
             reason += ", Required"
         if task.is_overdue():
             reason += ", Overdue"
+        if time_of_day:
+            reason += f", Placed in {time_of_day} slot"
 
         scheduled_task = ScheduledTask(
             task=task,
